@@ -1,0 +1,21 @@
+name: Render API Keepalive
+
+on:
+  schedule:
+    # Keep five minutes of headroom before Render's 15-minute idle timeout.
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check the Render API
+        run: |
+          curl --fail --silent --show-error \
+            --connect-timeout 10 --max-time 90 \
+            --header 'Cache-Control: no-cache' \
+            'https://nexa-commerceos-lethanhvu005-api.onrender.com/api/health/'
