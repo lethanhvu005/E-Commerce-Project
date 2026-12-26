@@ -11,8 +11,16 @@ const TOKEN_KEY = "commerceos_tokens";
 // Token Storage
 export function getTokens() {
   try {
-    const raw = sessionStorage.getItem(TOKEN_KEY);
-    return raw ? JSON.parse(raw) : null;
+    const stored = localStorage.getItem(TOKEN_KEY);
+    if (stored) return JSON.parse(stored);
+
+    const legacy = sessionStorage.getItem(TOKEN_KEY);
+    if (!legacy) return null;
+
+    const tokens = JSON.parse(legacy);
+    localStorage.setItem(TOKEN_KEY, legacy);
+    sessionStorage.removeItem(TOKEN_KEY);
+    return tokens;
   } catch {
     return null;
   }
@@ -25,11 +33,13 @@ export function saveTokens(tokens) {
       access: tokens.access,
       refresh: tokens.refresh || prev.refresh,
     };
-    sessionStorage.setItem(TOKEN_KEY, JSON.stringify(updated));
+    localStorage.setItem(TOKEN_KEY, JSON.stringify(updated));
+    sessionStorage.removeItem(TOKEN_KEY);
   }
 }
 
 export function clearTokens() {
+  localStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(TOKEN_KEY);
 }
 
@@ -63,40 +73,36 @@ export function formatErrorMessage(payload, status) {
 // Concurrency-safe token refresh singleton
 let refreshPromise = null;
 
-async function refreshAccessToken() {
-  const tokens = getTokens();
-  if (!tokens?.refresh) {
-    clearTokens();
-    return null;
-  }
-
+async function refreshAccessToken(rejectedAccess) {
   if (refreshPromise) {
     return refreshPromise;
   }
 
-  refreshPromise = (async () => {
-    try {
-      const response = await fetch(`${API_ROOT}/auth/token/refresh/`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh: tokens.refresh }),
-      });
+  const refresh = async () => {
+    const tokens = getTokens();
+    if (!tokens?.refresh) return null;
+    if (tokens.access !== rejectedAccess) return tokens.access;
 
-      if (!response.ok) {
-        clearTokens();
-        return null;
-      }
-
-      const nextTokens = await response.json();
-      saveTokens(nextTokens);
-      return nextTokens.access;
-    } catch {
-      clearTokens();
+    const nextTokens = await apiFetch("/auth/token/refresh/", {
+      method: "POST",
+      body: JSON.stringify({ refresh: tokens.refresh }),
+      skipAuth: true,
+      timeoutMs: API_ROOT.includes(".onrender.com") ? 90000 : 25000,
+    });
+    if (getTokens()?.refresh !== tokens.refresh) {
       return null;
-    } finally {
-      refreshPromise = null;
     }
-  })();
+    saveTokens(nextTokens);
+    return nextTokens.access;
+  };
+
+  // A rotated refresh token can only be used once, including across tabs.
+  refreshPromise = (navigator.locks
+    ? navigator.locks.request(TOKEN_KEY, refresh)
+    : refresh()
+  ).finally(() => {
+    refreshPromise = null;
+  });
 
   return refreshPromise;
 }
@@ -153,7 +159,7 @@ export async function apiFetch(path, options = {}, retry = true) {
 
   // Handle 401 Unauthorized by refreshing token
   if (!skipAuth && response.status === 401 && retry && tokens?.refresh) {
-    const nextAccess = await refreshAccessToken();
+    const nextAccess = await refreshAccessToken(tokens.access);
     if (nextAccess) {
       return apiFetch(path, options, false);
     }

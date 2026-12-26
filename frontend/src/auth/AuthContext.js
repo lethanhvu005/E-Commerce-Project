@@ -19,7 +19,9 @@ export function AuthProvider({ children }) {
       setUser(profile);
       return profile;
     } catch (err) {
-      clearTokens();
+      if (err.status === 401 && getTokens()?.refresh === tokens.refresh) {
+        clearTokens();
+      }
       setUser(null);
       return null;
     } finally {
