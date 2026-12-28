@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { api } from "./api/client";
 import { AuthProvider } from "./auth/AuthContext";
 import Layout from "./components/Layout";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -36,6 +38,16 @@ import "./styles.css";
 const protectedPage = (element) => <ProtectedRoute>{element}</ProtectedRoute>;
 
 export default function App() {
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      api.publicGet("/health/").catch(() => {
+        // A background ping must not interrupt the storefront.
+      });
+    }, 10 * 60 * 1000);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <AuthProvider>
